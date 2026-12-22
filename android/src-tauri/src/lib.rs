@@ -26,6 +26,17 @@ fn brain<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
+/// Hands-free "Ultron" and the owner's voice.
+fn wake<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("ultronwake")
+        .setup(|_app, _api| {
+            #[cfg(target_os = "android")]
+            _api.register_android_plugin("com.ultron.phone", "WakePlugin")?;
+            Ok(())
+        })
+        .build()
+}
+
 /// Pilot: does things in other apps for you, once Android's Accessibility switch is on.
 fn pilot<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("ultronpilot")
@@ -43,6 +54,7 @@ pub fn run() {
         .plugin(voice())
         .plugin(brain())
         .plugin(pilot())
+        .plugin(wake())
         .run(tauri::generate_context!())
         .expect("error while running Ultron");
 }

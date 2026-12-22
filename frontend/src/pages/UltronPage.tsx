@@ -8,6 +8,8 @@ import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
+import { PhoneWake } from '../components/PhoneWake';
+import { cancelWake, waitWake, wakeOn } from '../lib/wake';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
@@ -264,6 +266,12 @@ export function UltronPage() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
+  const [handsFree, setHandsFree] = useState(() => onPhone() && wakeOn());
+  const handsFreeRef = useRef(handsFree);
+  handsFreeRef.current = handsFree;
+  const [learning, setLearning] = useState(false);
+  const [wakeNote, setWakeNote] = useState('');
+  const [wakeRound, setWakeRound] = useState(0);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
     // The tour is about the PC (and records your voice in the browser): not on the phone.
@@ -788,7 +796,12 @@ export function UltronPage() {
       void listenOnce(settingsRef.current.lang).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
-          if (!said) return resumeRef.current();
+          if (!said) {
+            if (!handsFreeRef.current) return resumeRef.current();
+            // Hands-free: after silence, stop listening and wait for “Ultron” again.
+            phoneEarsRef.current = false;
+            return go('idle');
+          }
           // The phone's recognizer gives no audio to check: refused while a yes is pending (#81).
           void checkNoAudio().then((v) => {
             if (v.owner) return heardRef.current(said);
@@ -1191,7 +1204,7 @@ export function UltronPage() {
       };
       // Whisper hallucinates short filler on near-silence; ignore it.
       if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+)$/i.test(said)) return ignore('sounded like noise');
-      if (settingsRef.current.wakeWord) {
+      if (settingsRef.current.wakeWord && !handsFreeRef.current) {
         // ponytail: fuzzy list of how speech-to-text tends to mishear "Ultron".
         const WAKE = /\b(ultron|ultrons|ultran|altron|alltron|all tron|ul tron|ultra on)\b/i;
         // Only the first question needs the wake word; follow-ups within
@@ -1359,6 +1372,36 @@ export function UltronPage() {
   }, [actions, navigate, onCore, showSettings, shutdown]);
 
   useEffect(() => () => shutdown(), [shutdown]);
+  // Phone hands-free: while idle and on screen, wait for “Ultron”.
+  useEffect(() => {
+    const again = () => setWakeRound((n) => n + 1);
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
+  useEffect(() => {
+    if (!handsFree || learning || showSettings || vision || scan || setup || tour !== null || phase !== 'idle') return;
+    if (document.hidden || phoneEarsRef.current) return;
+    let live = true;
+    void waitWake().then(
+      (w) => {
+        if (!live || !w.heard) return;
+        const score = w.score === undefined ? '' : ` (${w.score.toFixed(2)})`;
+        setWakeNote(`${w.owner ? 'ბოლოს: მიღებულია' : 'ბოლოს: უცხო ხმა'}${score}`);
+        if (!w.owner) {
+          setLog((l) => [...l, { role: 'system', text: `უცხო ხმა${score}` }]);
+          return setWakeRound((n) => n + 1);
+        }
+        orbBeat('wakeAt');
+        phoneEarsRef.current = true;
+        resumeRef.current();
+      },
+      (e) => live && setLog((l) => [...l, { role: 'system', text: String((e as Error)?.message ?? e) }]),
+    );
+    return () => {
+      live = false;
+      void cancelWake();
+    };
+  }, [handsFree, learning, showSettings, vision, scan, setup, tour, phase, wakeRound, orbBeat]);
   // The setup's sentences start with "Ultron": don't answer them.
   useEffect(() => {
     if (tour !== null) {
@@ -2191,6 +2234,8 @@ export function UltronPage() {
               <input type="range" min="1" max="5" step="1" value={settings.sensitivity} onChange={(e) => update({ sensitivity: Number(e.target.value) })} />
             </label>
             </>)}
+
+            {onPhone() && <PhoneWake on={handsFree} onChange={setHandsFree} onBusy={setLearning} note={wakeNote} />}
 
             <label className="jv-check">
               <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />

@@ -78,6 +78,8 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3") // reads the PC's link code
     // Gemma on the phone. 0.17+ needs a newer Kotlin than this project has.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    // "Ultron" wake word and voice check (the build workflow downloads it)
+    implementation(files("libs/sherpa-onnx.aar"))
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

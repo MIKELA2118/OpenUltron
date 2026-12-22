@@ -25,6 +25,7 @@ fn main() {
                     "vaultset",
                 ]),
             )
+            .plugin("ultronwake", plugin(&["status", "wait", "cancel", "enroll", "forget"]))
             .plugin("ultronpilot", plugin(&["state", "allow", "fly", "halt"])),
     )
     .expect("tauri build");
