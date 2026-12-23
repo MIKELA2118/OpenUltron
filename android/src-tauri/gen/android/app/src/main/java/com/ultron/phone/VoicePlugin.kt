@@ -59,6 +59,7 @@ class QrArgs {
 )
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     private var recognizer: SpeechRecognizer? = null
+    private var session = 0 // stop() moves it on, so a pending retry gives up
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val speaking = ConcurrentHashMap<String, Invoke>()
@@ -91,7 +92,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         else invoke.reject("Microphone permission denied")
     }
 
-    private fun startListening(invoke: Invoke) {
+    private fun startListening(invoke: Invoke, retried: Boolean = false) {
         val args = invoke.parseArgs(ListenArgs::class.java)
         activity.runOnUiThread {
             if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
@@ -99,6 +100,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 return@runOnUiThread
             }
             recognizer?.destroy()
+            val mine = session
             val r = SpeechRecognizer.createSpeechRecognizer(activity)
             recognizer = r
             var answered = false
@@ -115,10 +117,20 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 override fun onError(error: Int) {
                     if (answered) return
+                    // The service wasn't ready yet: try once more before giving up.
+                    if (!retried && mine == session && (error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == 11 /* disconnected */)) {
+                        answered = true
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (mine == session) startListening(invoke, true) else invoke.resolve(JSObject().apply { put("text", "") })
+                        }, 400)
+                        return
+                    }
                     when (error) {
                         // silence, nothing matched, or cut off by stop: just listen again
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                         SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> heard("")
+                        12, 13 -> { answered = true; invoke.reject("ეს ენა (${args.lang}) ტელეფონის ხმის ამოცნობაში არ არის. ჩამოტვირთე Google-ის ხმოვან პარამეტრებში ან აირჩიე სხვა (error $error)") }
                         else -> { answered = true; invoke.reject("Speech recognizer error $error") }
                     }
                 }
@@ -154,7 +166,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun stop(invoke: Invoke) {
-        activity.runOnUiThread { recognizer?.cancel() }
+        activity.runOnUiThread { session++; recognizer?.cancel() }
         tts?.stop()
         speaking.values.forEach { it.resolve() }
         speaking.clear()

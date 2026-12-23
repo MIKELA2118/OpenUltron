@@ -67,7 +67,7 @@ const KOKORO_VOICES = [
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR' | 'ka-GE';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -151,8 +151,11 @@ function systemPrompt(s: Settings, brief = false): string {
     s.replyStyle === 'short'
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
+  const georgian = 'Always reply in simple spoken Georgian, written in Georgian script, whatever language the request is in.';
   const language =
-    s.lang === 'pt-BR'
+    s.lang === 'ka-GE'
+      ? georgian
+      : s.lang === 'pt-BR'
       ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
       : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
@@ -163,7 +166,7 @@ function systemPrompt(s: Settings, brief = false): string {
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
       'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      `${s.lang === 'hi-IN' || s.lang === 'ka-GE' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
       (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
       `It is ${new Date().toLocaleString()}.`
     );
@@ -267,6 +270,7 @@ export function UltronPage() {
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
   const [handsFree, setHandsFree] = useState(() => onPhone() && wakeOn());
+  const quietRef = useRef(0);
   const handsFreeRef = useRef(handsFree);
   handsFreeRef.current = handsFree;
   const [learning, setLearning] = useState(false);
@@ -793,11 +797,15 @@ export function UltronPage() {
       // Android: the phone's recognizer, one sentence at a time, while the mic is on.
       if (!phoneEarsRef.current) return go('idle');
       go('listening');
-      void listenOnce(settingsRef.current.lang).then(
+      // The wake listener must let go of the microphone first.
+      void cancelWake().then(() => listenOnce(settingsRef.current.lang)).then(
         (said) => {
           if (!phoneEarsRef.current || phaseRef.current !== 'listening') return;
+          if (said) quietRef.current = 0;
           if (!said) {
-            if (!handsFreeRef.current) return resumeRef.current();
+            // The recognizer gives up after a few quiet seconds: give it three goes.
+            if (!handsFreeRef.current || ++quietRef.current < 3) return resumeRef.current();
+            quietRef.current = 0;
             // Hands-free: after silence, stop listening and wait for “Ultron” again.
             phoneEarsRef.current = false;
             return go('idle');
@@ -853,8 +861,9 @@ export function UltronPage() {
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = /[\u0900-\u097f]/.test(text);
+        const georgianText = /[\u10a0-\u10ff\u1c90-\u1cbf]/.test(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
+        if (onPhone()) return void speakNative(text, georgianText ? 'ka-GE' : hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
@@ -948,7 +957,7 @@ export function UltronPage() {
       const engine = isSynced() ? s.engine : 'browser';
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
-        if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
+        if (!/[a-z0-9\u0900-\u097f\u10a0-\u10ff]/i.test(clean)) return; // Hindi-only sentences are speech too
         const audio =
           engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
@@ -2155,6 +2164,7 @@ export function UltronPage() {
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
+                <option value="ka-GE">ქართული</option>
                 <option value="pt-BR">Português (Brasil)</option>
               </select>
             </label>

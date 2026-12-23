@@ -52,6 +52,7 @@ class EnrollArgs {
 )
 class WakePlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile private var generation = 0
+    @Volatile private var listener: Thread? = null
     private val clips = arrayOfNulls<FloatArray>(CLIPS)
     private val printFile get() = File(activity.filesDir, "owner.voice")
 
@@ -95,7 +96,12 @@ class WakePlugin(private val activity: Activity) : Plugin(activity) {
     fun cancel(invoke: Invoke) {
         generation++
         keepScreenOn(false)
-        invoke.resolve()
+        // Answer only once the microphone is free: Android's recognizer hears silence while we hold it.
+        val busy = listener
+        Thread {
+            busy?.join(1500)
+            invoke.resolve()
+        }.start()
     }
 
     @Command
@@ -125,7 +131,7 @@ class WakePlugin(private val activity: Activity) : Plugin(activity) {
         val threshold = invoke.parseArgs(WakeArgs::class.java).threshold
         val mine = ++generation
         keepScreenOn(true)
-        Thread {
+        listener = Thread {
             try {
                 val owner = loadPrint()
                 val stream = spotter.createStream()
@@ -157,7 +163,7 @@ class WakePlugin(private val activity: Activity) : Plugin(activity) {
             } catch (e: Throwable) {
                 invoke.reject("Wake word: ${e.message}")
             }
-        }.start()
+        }.also { it.start() }
     }
 
     private fun startEnroll(invoke: Invoke) {
